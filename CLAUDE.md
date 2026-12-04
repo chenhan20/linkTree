@@ -34,6 +34,9 @@ python3 scripts/estimate-indoor-distance.py            # 室內沒有距離，�
 python3 scripts/build-recent-from-intervals.py        # 近期騎乘／重訓補進 strava.json（頁面的列表讀它；排在教練脈絡與 build-tasks 之前）
 python3 scripts/build-coach-context.py                # 貼給外部 AI 的脈絡檔，漏跑就停在上次那天
 python3 scripts/build-chronicle.py                    # 運動編年史動畫的資料（strava_chronicle.html）
+python3 scripts/build-ride-atlas.py > /dev/null       # Atlas 熱度圖（Strava archive 到 9/23，之後讀 FIT 軌跡）—— 這三支各約兩分鐘，CI 只在有新 FIT 時跑
+python3 scripts/build-power-curve.py > /dev/null      # 半年功率曲線對照
+python3 scripts/build-lab.py --quiet                  # 分析室 lab.json（讀 recent_rides，排在 build-recent-from-intervals 之後）
 python3 scripts/build-home-stats.py                 # 首頁按鈕的即時副標（本月小時、最近一趟、最新報告、commit 數）
 python3 scripts/build-tasks.py                        # 最後：把上面產生的新代辦收進清單
 ```

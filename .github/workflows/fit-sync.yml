@@ -112,6 +112,9 @@ jobs:
           # 不會破壞「rebase 不可能衝突」那個前提。
           git add data/fit rides data/training-block.json data/training-blocks athlete/plans
           if [ -d data/training-history ]; then git add data/training-history; fi
+          # 這班有沒有新 FIT：下面三支要解全部 FIT、各跑一兩分鐘，沒新騎乘就不跑
+          NEW_FIT=$(git diff --staged --name-only -- 'data/fit/*.fit' | wc -l)
+          echo "新 FIT：$NEW_FIT 個"
           if git diff --staged --quiet; then
             echo "沒有 FIT／報告變更。"
           else
@@ -170,6 +173,14 @@ jobs:
           # 要排在 ITT 回補之後：最後一段「中社路歷來每一次同場」讀的是剛回補完的 itt-segments.json。
           python scripts/build-chronicle.py || \
             echo "::warning::編年史資料重建失敗，這班先跳過"
+          # 要解全部 FIT 的三支（2026-12-04 前都沒進 CI，停在 8 月）：
+          #   熱度圖 ride-atlas（Atlas 頁籤）、半年功率曲線 power-curve-windows、分析室 lab.json。
+          # 只在這班有新 FIT 時跑。build-lab 讀 recent_rides，所以排在 build-recent-from-intervals 之後。
+          if [ "$NEW_FIT" -gt 0 ]; then
+            python scripts/build-ride-atlas.py > /dev/null || echo "::warning::熱度圖重建失敗，這班先跳過"
+            python scripts/build-power-curve.py > /dev/null || echo "::warning::功率曲線重建失敗，這班先跳過"
+            python scripts/build-lab.py --quiet || echo "::warning::分析室資料重建失敗，這班先跳過"
+          fi
           # 首頁按鈕的即時副標（Strava／訓練報告／GitHub／RIDE CINEMA 四顆，linkTreeIndex.html 只 fetch
           # 這一個小檔）。純本機現算、不打 API、沒有金鑰。GitHub 那顆要看 commit 歷史，checkout 是淺層的，
           # 所以先只把近 35 天補回來（不是整份歷史）；補不到也不擋，腳本會沿用上一次的數字。
@@ -184,7 +195,7 @@ jobs:
                   data/fit/_est_distance.json data/tasks.json data/training-block.json \
                   data/itt-conditions.json data/weather data/fit-extras.json data/pacing.json \
                   data/chronicle.json data/distance-prs.json data/fit/_distance_efforts.json data/itt-progress.json \
-                  data/home-stats.json
+                  data/home-stats.json data/ride-atlas.json data/power-curve-windows.json data/lab.json
           git diff --staged --quiet || \
             git commit -m "chore: 回補自建 ITT 成績 $(date -u '+%Y-%m-%d')"
           git push || (git pull --rebase --autostash && git push)

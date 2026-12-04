@@ -101,8 +101,45 @@ def load_tracks():
         lo = [p[0] for p in ll]; la = [p[1] for p in ll]
         if not (119 < min(lo) and max(lo) < 123 and 21 < min(la) and max(la) < 26.5): continue
         tracks.append({'id': a['id'], 'name': a.get('name', ''),
-                       'date': a.get('start_date_local', '')[:10], 'll': ll})
+                       'date': a.get('start_date_local', '')[:10], 'll': ll,
+                       '_start': a.get('start_date_local', '')[:16]})
+    tracks += load_fit_tracks(tracks)
     return tracks
+
+
+def load_fit_tracks(archived):
+    """Strava 2026-10-12 停用，archive 停在 9/23。之後的戶外騎乘改從手錶 FIT 拿軌跡。
+
+    去重：開始時間（當地）跟 archive 任一筆差 10 分鐘內就當同一趟、跳過。
+    室內沒有 GPS，下面的長度／範圍檢查自然會濾掉。"""
+    import datetime as dt
+    import fitdecode
+    seen = []
+    for t in archived:
+        try: seen.append(dt.datetime.fromisoformat(t['_start']))
+        except ValueError: pass
+    out = []
+    for p in sorted(glob.glob(os.path.join(REPO, 'data/fit/*.fit'))):
+        base = os.path.basename(p)
+        if '公路車' not in base and '骑行' not in base and '騎行' not in base: continue
+        ll, t0 = [], None
+        with fitdecode.FitReader(p) as fr:
+            for m in fr:
+                if not isinstance(m, fitdecode.FitDataMessage) or m.name != 'record': continue
+                lat = m.get_value('position_lat', fallback=None)
+                lng = m.get_value('position_long', fallback=None)
+                if t0 is None: t0 = m.get_value('timestamp', fallback=None)
+                if lat is None or lng is None: continue
+                ll.append((lng * 180 / 2 ** 31, lat * 180 / 2 ** 31))
+        if len(ll) < 2 or t0 is None: continue
+        local = t0.replace(tzinfo=None) + dt.timedelta(hours=8)
+        if any(abs((local - s).total_seconds()) < 600 for s in seen): continue
+        lo = [q[0] for q in ll]; la = [q[1] for q in ll]
+        if not (119 < min(lo) and max(lo) < 123 and 21 < min(la) and max(la) < 26.5): continue
+        parts = base[:-4].split('_', 2)
+        out.append({'id': parts[1], 'name': parts[2].replace('-', ' ') if len(parts) > 2 else '',
+                    'date': local.strftime('%Y-%m-%d'), 'll': ll})
+    return out
 
 
 def decode_topo(topo, key):
