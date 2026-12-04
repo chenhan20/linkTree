@@ -30,7 +30,9 @@ import os
 import sys
 from datetime import datetime, timedelta, timezone
 
-from fitparse import FitFile
+# fitdecode，不是 fitparse：CI 只裝 tools/tcx/requirements.txt（fitdecode）。
+# 2026-12-04 前用 fitparse，CI 每班 ModuleNotFoundError 被 || 吞掉，recent_rides 停在 11/17。
+import fitdecode
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIT_DIR = os.path.join(ROOT, "data", "fit")
@@ -73,15 +75,19 @@ def find_fit(act_id, date):
 
 
 def read_fit(path):
-    ff = FitFile(path)
-    sess = {}
-    for m in ff.get_messages("session"):
-        sess = m.get_values()
-        break
+    sess = None
     recs = []
-    for m in ff.get_messages("record"):
-        v = m.get_values()
-        recs.append({
+    with fitdecode.FitReader(path) as ff:
+        for fr in ff:
+            if not isinstance(fr, fitdecode.FitDataMessage):
+                continue
+            if fr.name == "session" and sess is None:
+                sess = {f.name: f.value for f in fr.fields}
+                continue
+            if fr.name != "record":
+                continue
+            v = {f.name: f.value for f in fr.fields}
+            recs.append({
             "lat": semicircles(v.get("position_lat")),
             "lng": semicircles(v.get("position_long")),
             "hr": v.get("heart_rate"),
@@ -89,8 +95,8 @@ def read_fit(path):
             "cad": v.get("cadence"),
             "spd": v.get("enhanced_speed") if v.get("enhanced_speed") is not None else v.get("speed"),
             "alt": v.get("enhanced_altitude") if v.get("enhanced_altitude") is not None else v.get("altitude"),
-        })
-    return sess, recs
+            })
+    return sess or {}, recs
 
 
 def route_from(recs):
