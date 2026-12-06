@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>2026 騎過的一年 · Wrapped</title>
+<meta name="description" content="一年的運動，用 12 張卡片回顧。">
+<meta name="theme-color" content="#ff5a1f">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,600;0,800;1,800;1,900&family=Noto+Sans+TC:wght@500;700;900&display=swap" rel="stylesheet">
+<!--
+  wrapped.html —— 年度回顧，Spotify Wrapped 那種一張一張點的直式卡片。
+  資料：data/wrapped-<year>.json（scripts/build-wrapped.py 產，這頁不自己算）。
+  操作：點右邊／→ 下一張、點左邊／← 上一張、按住或空白鍵暫停。
+  錄影片用：?card=N 直接開第 N 張（從 1 起）、?auto=0 不自動翻頁；
+           window.__wrapped = { go(i), pause(), play(), cards, durations }。
+  每張卡進場時加 .on，動畫全掛在 .card.on 底下，所以重進一張會重播。
+-->
+<style>
+:root{
+  --ink:#141414; --paper:#fffdf6;
+  --orange:#ff5a1f; --lime:#c6ff3d; --yellow:#ffd400; --magenta:#ff2e88;
+  --cobalt:#1f3dff; --mint:#00d6a3; --coral:#ff6b5a; --sky:#8fd6ff; --night:#121212;
+  --num:'Barlow Condensed', 'Noto Sans TC', sans-serif;
+  --zh:'Noto Sans TC', system-ui, sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:#0b0b0b;color:var(--ink);font-family:var(--zh);overflow:hidden;
+  -webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+.shell{position:fixed;inset:0;display:grid;place-items:center}
+.stage{position:relative;height:min(100dvh, calc(100vw * 16 / 9));aspect-ratio:9/16;overflow:hidden;
+  border-radius:clamp(0px, (100vw - 600px) * 9999, 18px);container-type:size;background:var(--night)}
+/* 卡片裡一律用 cqh／cqw，影片 1080×1920 跟手機一樣比例 */
+.card{position:absolute;inset:0;padding:13cqh 7cqw 8cqh;display:flex;flex-direction:column;
+  opacity:0;visibility:hidden;transition:opacity .35s, visibility 0s .35s}
+.card.on{opacity:1;visibility:visible;transition:opacity .35s}
+
+/* ── 頂部進度條 ── */
+.bars{position:absolute;top:2.2cqh;left:4cqw;right:4cqw;display:flex;gap:1cqw;z-index:20;pointer-events:none}
+.bars i{flex:1;height:.45cqh;min-height:3px;border-radius:9px;background:rgba(255,255,255,.35);overflow:hidden;position:relative}
+.bars i::after{content:'';position:absolute;inset:0;background:#fff;transform-origin:left;transform:scaleX(var(--p,0))}
+.stage[data-dark="0"] .bars i{background:rgba(0,0,0,.18)}
+.stage[data-dark="0"] .bars i::after{background:var(--ink)}
+.brand{position:absolute;top:4.4cqh;left:4.5cqw;z-index:20;font:800 italic 2.3cqh/1 var(--num);letter-spacing:.04em;
+  color:#fff;opacity:.9;pointer-events:none}
+.stage[data-dark="0"] .brand{color:var(--ink)}
+.pausemark{position:absolute;top:4.2cqh;right:4.5cqw;z-index:20;font:700 1.7cqh/1 var(--zh);color:#fff;opacity:0;
+  transition:opacity .2s;pointer-events:none}
+.stage[data-dark="0"] .pausemark{color:var(--ink)}
+.stage.paused .pausemark{opacity:.8}
+.tap{position:absolute;inset:0;z-index:15;display:flex}
+.tap b{flex:1}.tap b:last-child{flex:2.2}
+
+/* ── 共用字級 ── */
+.kicker{font:700 2.3cqh/1.3 var(--zh);letter-spacing:.02em}
+.h{font:900 5.4cqh/1.12 var(--zh);letter-spacing:-.01em}
+.big{font:900 italic 24cqh/.82 var(--num);letter-spacing:-.02em}
+.unit{font:900 4.4cqh/1 var(--zh)}
+.body{font:500 2.35cqh/1.55 var(--zh)}
+.body b{font-weight:900}
+.foot{margin-top:auto;font:700 2.1cqh/1.45 var(--zh)}
+.n{font-family:var(--num);font-style:italic;font-weight:800;letter-spacing:0}
+
+/* 進場：每個 .r 依 --d 錯開 */
+.r{opacity:0;transform:translateY(3cqh)}
+.card.on .r{animation:rise .7s cubic-bezier(.2,.8,.2,1) forwards;animation-delay:calc(var(--d,0) * 1s)}
+@keyframes rise{to{opacity:1;transform:none}}
+.card.on .slam{animation:slam .55s cubic-bezier(.2,1.6,.4,1) forwards;animation-delay:calc(var(--d,0) * 1s)}
+@keyframes slam{0%{opacity:0;transform:scale(1.8) rotate(-4deg)}100%{opacity:1;transform:none}}
+
+/* ── 1 開場 ── */
+.c1{background:var(--orange);color:#fff}
+.c1 .yr{font:900 italic 27cqh/.8 var(--num);letter-spacing:-.04em;margin:0 0 0 -1cqw;color:var(--ink);max-width:70cqw}
+.c1 .yr span{display:inline-block;opacity:0;transform:translateY(40cqh)}
+.c1.on .yr span{animation:drop .8s cubic-bezier(.2,1.3,.3,1) forwards}
+.c1.on .yr span:nth-child(2){animation-delay:.12s}.c1.on .yr span:nth-child(3){animation-delay:.24s}.c1.on .yr span:nth-child(4){animation-delay:.36s}
+@keyframes drop{to{opacity:1;transform:none}}
+.c1 .wheel{position:absolute;right:-22cqw;bottom:-12cqh;width:88cqw;aspect-ratio:1;border-radius:50%;
+  border:3.2cqw solid var(--ink);opacity:.95}
+.c1 .wheel::before{content:'';position:absolute;inset:0;border-radius:50%;
+  background:repeating-conic-gradient(from 0deg, var(--ink) 0 .5deg, transparent .5deg 15deg);
+  -webkit-mask:radial-gradient(circle, transparent 6%, #000 6.5%, #000 98%, transparent 98.5%);
+          mask:radial-gradient(circle, transparent 6%, #000 6.5%, #000 98%, transparent 98.5%)}
+.c1.on .wheel{animation:spin 9s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* ── 2 時數 ── */
+.c2{background:var(--cobalt);color:#fff}
+.c2 .big{color:var(--lime)}
+.months{display:flex;align-items:flex-end;gap:1.3cqw;height:16cqh;margin-top:4cqh}
+.months div{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;gap:.6cqh}
+.months i{display:block;width:100%;background:rgba(255,255,255,.35);border-radius:.6cqw .6cqw 0 0;
+  height:0;transition:height .9s cubic-bezier(.2,.8,.2,1)}
+.months i.peak{background:var(--lime)}
+.months span{font:600 1.5cqh/1 var(--num);opacity:.75}
+
+/* ── 3 爬升 ── */
+.c3{background:var(--lime)}
+.towers{display:grid;grid-template-columns:repeat(11,1fr);gap:1.2cqh .6cqw;margin:3cqh 0 2cqh;align-items:end}
+.towers svg{height:6.4cqh;width:auto;margin:0 auto;display:block;opacity:0;transform:translateY(2cqh) scaleY(.2);transform-origin:bottom}
+.c3.on .towers svg{animation:grow .35s cubic-bezier(.2,1.4,.4,1) forwards;animation-delay:calc(1s + var(--i) * 28ms)}
+@keyframes grow{to{opacity:1;transform:none}}
+
+/* ── 4 雞排 ── */
+.c4{background:var(--yellow)}
+.dots{display:grid;grid-template-columns:repeat(15,1fr);gap:.9cqw;margin:3cqh 0 2cqh}
+.dots i{aspect-ratio:1.25;border-radius:42% 48% 40% 50%;background:#c46a17;opacity:0;transform:scale(0)}
+.dots i:nth-child(7n){background:#a8530f}.dots i:nth-child(5n+2){background:#d98323}
+.c4.on .dots i{animation:pop .3s cubic-bezier(.2,1.6,.4,1) forwards;animation-delay:calc(1s + var(--i) * 12ms)}
+@keyframes pop{to{opacity:1;transform:rotate(var(--rot,0deg))}}
+
+/* ── 5 時段 ── */
+.c5{background:var(--night);color:#fff}
+.c5 .big{color:var(--orange)}
+.clock{position:relative;width:70cqw;aspect-ratio:1;margin:1cqh auto 2cqh}
+.clock svg{width:100%;height:100%;overflow:visible}
+.clock .ray{transform-box:fill-box;transform-origin:center bottom;transform:scaleY(0)}
+.c5.on .clock .ray{animation:ray .5s cubic-bezier(.2,1.4,.4,1) forwards;animation-delay:calc(.7s + var(--i) * 45ms)}
+@keyframes ray{to{transform:none}}
+
+/* ── 6 星期 ── */
+.c6{background:var(--magenta);color:#fff}
+.week{display:flex;gap:1.6cqw;align-items:flex-end;height:30cqh;margin:4cqh 0 2cqh}
+.week div{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;gap:1cqh}
+.week i{width:100%;border-radius:1cqw;background:rgba(255,255,255,.3);height:0;transition:height .8s cubic-bezier(.2,1.2,.3,1)}
+.week i.top{background:var(--yellow)}
+.week span{font:900 2.6cqh/1 var(--zh)}
+.week em{font:800 italic 2.4cqh/1 var(--num);opacity:0;transition:opacity .3s .8s}
+.c6.on .week em{opacity:1}
+
+/* ── 7 爬坡榜 ── */
+.c7{background:var(--night);color:#fff}
+.chart{list-style:none;margin-top:3.5cqh;display:flex;flex-direction:column;gap:2.1cqh}
+.chart li{display:grid;grid-template-columns:8cqw 1fr auto;align-items:center;gap:3cqw;
+  opacity:0;transform:translateX(-12cqw)}
+.c7.on .chart li{animation:slide .6s cubic-bezier(.2,1,.3,1) forwards;animation-delay:calc(.9s + var(--i) * .22s)}
+@keyframes slide{to{opacity:1;transform:none}}
+.chart .rk{font:900 italic 6.5cqh/1 var(--num);color:var(--mint)}
+.chart li:first-child .rk{color:var(--lime)}
+.chart .nm{font:900 3cqh/1.15 var(--zh)}
+.chart .sub{font:600 1.75cqh/1.3 var(--zh);opacity:.6;margin-top:.5cqh}
+.chart .ct{font:800 italic 4.6cqh/1 var(--num);text-align:right}
+.chart .ct small{font:700 1.6cqh/1 var(--zh);font-style:normal;opacity:.7;margin-left:.6cqw}
+
+/* ── 8 最長 ── */
+.c8{background:var(--mint)}
+.road{position:relative;height:9cqh;margin:4cqh 0 3cqh}
+.road svg{width:100%;height:100%;overflow:visible}
+.reveal{clip-path:inset(-20% 100% -20% -2%)}
+.card.on .reveal{animation:reveal var(--rd,2.2s) cubic-bezier(.4,0,.2,1) var(--rs,.7s) forwards}
+@keyframes reveal{to{clip-path:inset(-20% -2% -20% -2%)}}
+.c8 .pills{display:flex;gap:2cqw;flex-wrap:wrap}
+.pill{border:.4cqh solid currentColor;border-radius:99px;padding:.9cqh 3cqw;font:800 2.2cqh/1 var(--zh)}
+.pill .n{font-size:2.8cqh}
+
+/* ── 9 交叉訓練 ── */
+.c9{background:var(--coral);color:#fff}
+.stack{display:flex;flex-direction:column;gap:1.6cqh;margin-top:3.5cqh}
+.stack .row{display:grid;grid-template-columns:14cqw 1fr 12cqw;align-items:center;gap:3cqw}
+.stack .lb{font:900 2.6cqh/1 var(--zh)}
+.stack .tr{height:4.6cqh;background:rgba(0,0,0,.16);border-radius:1cqw;overflow:hidden}
+.stack .tr i{display:block;height:100%;width:0;background:#fff;border-radius:1cqw;transition:width 1s cubic-bezier(.2,.9,.2,1)}
+.stack .row.hl .tr i{background:var(--ink)}
+.stack .v{font:800 italic 4cqh/1 var(--num);text-align:right}
+
+/* ── 10 低潮 ── */
+.c10{background:var(--sky)}
+.ctl{height:22cqh;margin:9cqh 0 3cqh;position:relative}
+.ctl svg{width:100%;height:100%;overflow:visible}
+.ctl .tag{position:absolute;font:800 1.8cqh/1.2 var(--zh);opacity:0;transition:opacity .4s}
+.c10.on .ctl .tag{opacity:1}
+.c10.on .ctl .tag.lo{transition-delay:2.9s}.c10.on .ctl .tag.hi{transition-delay:1.6s}
+.ctl .tag .n{font-size:3.2cqh;display:block}
+
+/* ── 11 年度時刻 ── */
+.c11{background:#0d0d0d;color:#fff;padding-top:12cqh}
+.c11 .alt{font:900 italic 15cqh/.85 var(--num);color:var(--lime);font-variant-numeric:tabular-nums}
+.c11 .alt small{font:900 4cqh/1 var(--zh);font-style:normal;margin-left:1.5cqw;color:#fff}
+.climbsvg{position:absolute;left:0;right:0;bottom:0;height:44cqh}
+.climbsvg svg{width:100%;height:100%;display:block}
+.climbsvg .fill{opacity:0;transition:opacity 1.2s 5.8s}
+.c11.on .climbsvg .fill{opacity:1}
+.quote{position:relative;z-index:2;margin-top:3.5cqh;font:900 4.2cqh/1.25 var(--zh)}
+.quote .said{display:block;opacity:0;transition:opacity .6s 1.2s}
+.quote .truth{display:block;color:var(--lime);opacity:0;transform:translateY(2cqh);transition:opacity .6s 6.6s, transform .6s 6.6s}
+.c11.on .quote .said{opacity:.55}.c11.on .quote .truth{opacity:1;transform:none}
+
+/* ── 12 人格＋分享卡 ── */
+.c12{background:var(--orange);color:var(--ink);padding-top:11cqh}
+.persona{background:var(--ink);color:#fff;border-radius:2.4cqw;padding:3.2cqh 6cqw 3.4cqh;margin-top:2cqh;position:relative;overflow:hidden}
+.persona .en{font:800 italic 2.2cqh/1 var(--num);letter-spacing:.12em;color:var(--orange)}
+.persona .nm{font:900 5cqh/1.1 var(--zh);white-space:nowrap;margin:1.2cqh 0 2cqh}
+.persona ul{list-style:none;display:flex;flex-direction:column;gap:1cqh;font:700 2.2cqh/1.35 var(--zh)}
+.persona li::before{content:'';display:inline-block;width:1.2cqh;height:1.2cqh;background:var(--lime);margin-right:2cqw;vertical-align:.15cqh}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:1.6cqh 4cqw;margin-top:3.2cqh}
+.grid div{border-top:.35cqh solid var(--ink);padding-top:1cqh}
+.grid b{display:block;font:800 italic 5.6cqh/1 var(--num)}
+.grid span{font:700 1.8cqh/1.2 var(--zh)}
+.again{position:relative;z-index:30;margin-top:auto;align-self:flex-start;font:900 2.2cqh/1 var(--zh);
+  background:var(--ink);color:#fff;border:0;border-radius:99px;padding:1.6cqh 5cqw;cursor:pointer}
+.stamp{position:absolute;right:6cqw;bottom:8.6cqh;font:700 1.6cqh/1.4 var(--zh);text-align:right;opacity:.7}
+
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{animation-duration:.01s!important;animation-delay:0s!important;transition-duration:.01s!important;transition-delay:0s!important}
+}
+.err{color:#fff;font:700 16px/1.6 var(--zh);padding:40px;text-align:center}
+</style>
+</head>
+<body>
+<div class="shell"><div class="stage" id="stage" data-dark="1">
+  <div class="bars" id="bars"></div>
+  <div class="brand">WRAPPED <span id="yrTag"></span></div>
+  <div class="pausemark">暫停中</div>
+  <div id="cards"></div>
+  <div class="tap" id="tap"><b data-dir="-1"></b><b data-dir="1"></b></div>
+</div></div>
+
+<script>
+(() => {
+'use strict';
+const qs = new URLSearchParams(location.search);
+const YEAR = qs.get('year') || '2026';
+const AUTO = qs.get('auto') !== '0';
+const $ = (s, el = document) => el.querySelector(s);
+const fmt = n => Math.round(n).toLocaleString('en-US');
+const pad = n => String(n).padStart(2, '0');
+const md = iso => { const [, m, d] = iso.split('-'); return `${+m}/${+d}`; };
+
+/* 數字從 0 跳到目標。data-to 是終值，data-dec 是小數位 */
+function countUp(card) {
+  card.querySelectorAll('[data-to]').forEach(el => {
+    const to = +el.dataset.to, dec = +(el.dataset.dec || 0), dur = +(el.dataset.dur || 1400);
+    const delay = +(el.dataset.delay || 250);
+    el.textContent = dec ? (0).toFixed(dec) : '0';
+    const t0 = performance.now() + delay;
+    const tick = now => {
+      const k = Math.min(1, Math.max(0, (now - t0) / dur));
+      const e = 1 - Math.pow(1 - k, 4);
+      el.textContent = dec ? (to * e).toFixed(dec) : fmt(to * e);
+      if (k < 1 && card.classList.contains('on')) requestAnimationFrame(tick);
+      else if (k >= 1) el.textContent = dec ? to.toFixed(dec) : fmt(to);
+    };
+    requestAnimationFrame(tick);
+  });
+}
+
+function towerSVG() {
+  // 台北 101 的剪影：八節斗身＋底座＋塔尖。寬 20、高 60 的座標
+  let d = 'M9.3 0h1.4v8h-1.4z M7 8h6v4H7z';
+  for (let k = 0; k < 8; k++) { const y = 12 + k * 5; d += ` M5.6 ${y}h8.8l-1 5H6.6z`; }
+  d += ' M4 52h12v8H4z';
+  return `<svg viewBox="0 0 20 60"><path d="${d}" fill="#141414"/></svg>`;
+}
+
+function build(D) {
+  const T = D.totals, C = D.clock, W = D.weekday, L = D.longest, X = D.cross, M = D.moment, P = D.persona;
+  const through = md(D.through);
+  const isFinal = D.through.endsWith('12-31');
+  const onePiece = Math.round(T.minutes / 24);            // 一集海賊王約 24 分鐘
+  const mx = Math.max(...D.months.hours);
+  const MON = ['1','2','3','4','5','6','7','8','9','10','11','12'];
+  const wkMax = Math.max(...W.hist);
+  const crossRows = [
+    ['騎車', T.rides, 1], ['重訓', X.lift, 0], ['跑步', X.run, 0], ['游泳', X.swim, 0], ['登山', X.hike, 0],
+  ];
+  const crossMax = Math.max(...crossRows.map(r => r[1]));
+  const otherSum = X.lift + X.run + X.swim + X.hike;
+
+  // 時鐘：24 根放射條，出門次數決定長度
+  const hMax = Math.max(...C.hist);
+  let rays = '';
+  C.hist.forEach((v, h) => {
+    const len = 3 + Math.sqrt(v / hMax) * 31, ang = h * 15;
+    const hot = h === C.top_hour, wd = hot ? 4.6 : 3;
+    rays += `<g transform="rotate(${ang} 50 50)"><rect class="ray" style="--i:${h}" x="${50 - wd / 2}" y="${50 - 15 - len}" width="${wd}" height="${len}" rx="1.4"
+      fill="${hot ? 'var(--orange)' : v ? '#fff' : 'rgba(255,255,255,.18)'}" opacity="${v ? 1 : .6}"/></g>`;
+  });
+  const hourLabels = [0, 6, 12, 18].map(h => {
+    const a = (h * 15 - 90) * Math.PI / 180, r = 9;
+    return `<text x="${50 + Math.cos(a) * r}" y="${50 + Math.sin(a) * r + 1.4}" text-anchor="middle"
+      font-size="4" font-weight="800" fill="rgba(255,255,255,.55)" font-family="Barlow Condensed">${h}</text>`;
+  }).join('');
+
+  // CTL 線
+  const S = D.ctl.series, sMax = Math.max(...S) * 1.08, sMin = 0;
+  const cx = i => i / (S.length - 1) * 100, cy = v => 100 - (v - sMin) / (sMax - sMin) * 100;
+  const ctlPath = S.map((v, i) => `${i ? 'L' : 'M'}${cx(i).toFixed(2)} ${cy(v).toFixed(2)}`).join(' ');
+  const hiI = S.indexOf(Math.max(...S)), loI = S.length - 1 - [...S].reverse().indexOf(Math.min(...S));
+
+  // 冷水坑剖面
+  let climbPath = '', climbFill = '';
+  if (M && M.profile.length) {
+    const pr = M.profile, pMax = Math.max(...pr);
+    const px = i => i / (pr.length - 1) * 100, py = v => 96 - v / pMax * 86;
+    climbPath = pr.map((v, i) => `${i ? 'L' : 'M'}${px(i).toFixed(2)} ${py(v).toFixed(2)}`).join(' ');
+    climbFill = climbPath + ' L100 100 L0 100 Z';
+  }
+
+  const top = D.climbs[0];
+  const cards = [
+  /* 1 */ { dur: 5200, dark: 1, html: `
+    <section class="card c1">
+      <div class="wheel"></div>
+      <div class="kicker r" style="--d:.5;color:var(--ink)">這是你的</div>
+      <div class="yr" aria-label="${D.year}">${String(D.year).split('').map((c, i) => `<span>${c}</span>${i === 1 ? '<br>' : ''}`).join('')}</div>
+      <div class="h r" style="--d:1;margin-top:3cqh">你的一年，<br>用踩的。</div>
+      <div class="body r" style="--d:1.4;margin-top:2cqh;max-width:58cqw">
+        <b class="n" style="font-size:3.4cqh">${T.activities}</b> 次運動、<b class="n" style="font-size:3.4cqh">${T.active_days}</b> 天有動。<br>準備好被自己的數據吐槽了嗎？</div>
+      <div class="foot r" style="--d:1.8;opacity:.85">${isFinal ? '' : `統計到 ${through}`}</div>
+    </section>` },
+
+  /* 2 */ { dur: 6200, dark: 1, html: `
+    <section class="card c2">
+      <div class="kicker r" style="--d:.2">今年你動了</div>
+      <div style="display:flex;align-items:flex-end;gap:2cqw;margin-top:2cqh">
+        <div class="big" data-to="${T.hours}" data-dur="1600">0</div><div class="unit" style="margin-bottom:2cqh">小時</div></div>
+      <div class="body r" style="--d:1.6;margin-top:3cqh">也就是 <b>${fmt(T.minutes)} 分鐘</b>。<br>
+        夠你把海賊王從第 1 集看到第 <b class="n" style="font-size:3cqh">${onePiece}</b> 集。<br>你選了流汗。</div>
+      <div class="months r" style="--d:2.2">${D.months.hours.map((h, i) => `
+        <div><i class="${i === D.months.peak - 1 ? 'peak' : ''}" data-h="${(h / mx * 100).toFixed(1)}"></i><span>${MON[i]}</span></div>`).join('')}</div>
+      <div class="foot r" style="--d:2.6">${D.months.peak} 月是巔峰：<span class="n" style="font-size:2.8cqh">${D.months.peak_h}</span> 小時。</div>
+    </section>` },
+
+  /* 3 */ { dur: 6400, dark: 0, html: `
+    <section class="card c3">
+      <div class="kicker r" style="--d:.2">你今年騎車爬了</div>
+      <div style="display:flex;align-items:flex-end;gap:2cqw;margin-top:1.5cqh">
+        <div class="big" style="font-size:19cqh" data-to="${T.elev_m}" data-dur="1500">0</div><div class="unit" style="margin-bottom:1.4cqh">公尺</div></div>
+      <div class="towers">${Array.from({ length: T.taipei101 }, (_, i) => towerSVG().replace('<svg', `<svg style="--i:${i}"`)).join('')}</div>
+      <div class="h r" style="--d:2.6;font-size:4.4cqh">= <span class="n" style="font-size:6cqh">${T.taipei101}</span> 棟台北 101</div>
+      <div class="body r" style="--d:3;margin-top:1.2cqh">或是 <b>${T.everest} 座聖母峰</b>。只是你是分 ${X.outdoor_ride} 趟、一坡一坡騎上去的。</div>
+    </section>` },
+
+  /* 4 */ { dur: 6000, dark: 0, html: `
+    <section class="card c4">
+      <div class="kicker r" style="--d:.2">你燒掉了</div>
+      <div style="display:flex;align-items:flex-end;gap:2cqw;margin-top:1.5cqh">
+        <div class="big" style="font-size:13.5cqh" data-to="${T.kcal}" data-dur="1500">0</div><div class="unit" style="margin-bottom:1.2cqh">大卡</div></div>
+      <div class="dots">${Array.from({ length: T.chicken }, (_, i) => `<i style="--i:${i};--rot:${(i * 37) % 30 - 15}deg"></i>`).join('')}</div>
+      <div class="h r" style="--d:3.2;font-size:4.4cqh">= <span class="n" style="font-size:6cqh">${T.chicken}</span> 塊大雞排</div>
+      <div class="body r" style="--d:3.6;margin-top:1.2cqh">教練的建議：知道就好，不要真的吃回去。</div>
+    </section>` },
+
+  /* 5 */ { dur: 6400, dark: 1, html: `
+    <section class="card c5">
+      <div class="kicker r" style="--d:.2">你最常出門的時間</div>
+      <div style="display:flex;align-items:flex-end;gap:2cqw;margin-top:1cqh">
+        <div class="big slam" style="--d:.4;font-size:20cqh;opacity:0">${pad(C.top_hour)}:00</div></div>
+      <div class="clock r" style="--d:.5"><svg viewBox="0 0 100 100">
+        ${rays}${hourLabels}
+        <circle cx="50" cy="50" r="13" fill="none" stroke="rgba(255,255,255,.18)" stroke-width=".5"/></svg></div>
+      <div class="body r" style="--d:2">${T.rides} 趟騎乘裡有 <b>${C.before7} 趟在 7 點前出門</b>。
+        最早一次是 <b>${C.earliest_date} 的 ${C.earliest}</b>，那時候早餐店都還沒開。</div>
+    </section>` },
+
+  /* 6 */ { dur: 5600, dark: 1, html: `
+    <section class="card c6">
+      <div class="kicker r" style="--d:.2">你的主場是</div>
+      <div class="h slam" style="--d:.4;font-size:11cqh;margin-top:1cqh;opacity:0">週${W.top}</div>
+      <div class="week">${W.hist.map((v, i) => `
+        <div><em>${v}</em><i class="${'一二三四五六日'[i] === W.top ? 'top' : ''}" data-h="${(v / wkMax * 100).toFixed(1)}"></i><span>${'一二三四五六日'[i]}</span></div>`).join('')}</div>
+      <div class="body r" style="--d:1.8">週${W.top}騎了 <b>${W.top_n} 趟</b>，週一只有 <b>${W.hist[0]} 趟</b>。<br>週一不騎車，大概是刻在 DNA 裡的。</div>
+    </section>` },
+
+  /* 7 */ { dur: 7200, dark: 1, html: `
+    <section class="card c7">
+      <div class="kicker r" style="--d:.2;color:var(--mint)">年度爬坡榜 TOP ${D.climbs.length}</div>
+      <div class="h r" style="--d:.4;margin-top:1.4cqh">你今年最常<br>單曲循環的坡</div>
+      <ol class="chart">${D.climbs.map((c, i) => `
+        <li style="--i:${i}"><span class="rk">${i + 1}</span>
+          <div><div class="nm">${c.name}</div><div class="sub">今年最快 ${c.best}${c.best_is_pr ? '・生涯最佳' : `・生涯 ${c.pr}`}</div></div>
+          <span class="ct">${c.count}<small>次</small></span></li>`).join('')}</ol>
+      <div class="foot r" style="--d:2.4;opacity:.85">${top.name}被你騎了 ${top.count} 次，<br>它應該要開始收你過路費。</div>
+    </section>` },
+
+  /* 8 */ { dur: 5800, dark: 0, html: `
+    <section class="card c8">
+      <div class="kicker r" style="--d:.2">今年最長的一天 · ${L.date}</div>
+      <div style="display:flex;align-items:flex-end;gap:2cqw;margin-top:1.5cqh">
+        <div class="big" data-to="${L.km}" data-dur="1800">0</div><div class="unit" style="margin-bottom:2cqh">公里</div></div>
+      <div class="road"><svg class="reveal" viewBox="0 0 100 20" preserveAspectRatio="none">
+        <path class="line" d="M0 14 C14 4, 22 18, 34 11 S54 3, 64 12 S86 17, 100 6" fill="none" stroke="#141414" stroke-width="1.6" vector-effect="non-scaling-stroke" style="stroke-width:.9cqh"/></svg></div>
+      <div class="pills r" style="--d:2.2">
+        <span class="pill"><span class="n">${L.hours}</span> 小時</span>
+        <span class="pill">爬升 <span class="n">${fmt(L.elev)}</span> m</span></div>
+      <div class="body r" style="--d:2.6;margin-top:3cqh">比台北開車到台中還遠，<br>而且你沒有方向盤，只有腿。</div>
+    </section>` },
+
+  /* 9 */ { dur: 5800, dark: 1, html: `
+    <section class="card c9">
+      <div class="kicker r" style="--d:.2">騎車以外，你還做了</div>
+      <div style="display:flex;align-items:flex-end;gap:2cqw;margin-top:1.5cqh">
+        <div class="big" data-to="${otherSum}">0</div><div class="unit" style="margin-bottom:2cqh">次</div></div>
+      <div class="stack">${crossRows.map(([lb, v, hl]) => `
+        <div class="row ${hl ? 'hl' : ''} r" style="--d:1"><span class="lb">${lb}</span><span class="tr"><i data-w="${(v / crossMax * 100).toFixed(1)}"></i></span><span class="v">${v}</span></div>`).join('')}</div>
+      <div class="foot r" style="--d:2.2">重訓 ${X.lift} 次，比騎車還多。<br>你不是只會騎車的那種騎士。</div>
+    </section>` },
+
+  /* 10 */ { dur: 6400, dark: 0, html: `
+    <section class="card c10">
+      <div class="kicker r" style="--d:.2">當然，也有卡關的時候</div>
+      <div class="h r" style="--d:.4;margin-top:1.4cqh">11 月，<br>車子在家很安全。</div>
+      <div class="ctl"><svg class="reveal" style="--rd:2.4s" viewBox="0 0 100 100" preserveAspectRatio="none">
+        <path class="line" d="${ctlPath}" fill="none" stroke="#141414" vector-effect="non-scaling-stroke" style="stroke-width:.7cqh" stroke-linejoin="round" stroke-linecap="round"/></svg>
+        <div class="tag hi" style="left:${cx(hiI)}%;top:${cy(S[hiI])}%;transform:translate(-50%,-115%)"><span class="n">${D.ctl.max}</span>${md(D.ctl.max_date)} 最強</div>
+        <div class="tag lo" style="left:${cx(loI)}%;top:${cy(S[loI])}%;transform:translate(-90%,20%);text-align:right"><span class="n">${D.ctl.min}</span>${md(D.ctl.min_date)} 最低</div>
+      </div>
+      <div class="body r" style="--d:3.2">體能指數（CTL）從春天的 ${D.ctl.max} 一路掉到 ${D.ctl.min}，11 月全部加起來只動了 ${D.months.hours[10]} 小時。
+        最長一次 <b>${D.gap.days} 天</b>沒動。</div>
+      <div class="foot r" style="--d:3.6">但下一張，才是今年真正的重點。</div>
+    </section>` },
+
+  /* 11 */ { dur: 11000, dark: 1, html: M ? `
+    <section class="card c11">
+      <div class="kicker r" style="--d:.2;color:var(--lime)">年度時刻 · ${M.date} · ${M.title}</div>
+      <div class="alt" style="margin-top:1.4cqh"><span data-to="${M.climb_to}" data-dur="5600" data-delay="800">0</span><small>公尺</small></div>
+      <div class="body r" style="--d:.6;margin-top:1cqh">從 ${M.climb_from} 公尺爬到 ${M.climb_to} 公尺，<br><b>${M.climb_min} 分鐘，只停 ${M.stops} 次</b>。
+        那天體能指數只有 ${M.ctl}，今年最低。</div>
+      <div class="quote"><span class="said">「${M.quote}。」</span><span class="truth">數據說：你做到了。</span></div>
+      <div class="climbsvg"><svg viewBox="0 0 100 100" preserveAspectRatio="none">
+        <defs><linearGradient id="cg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c6ff3d" stop-opacity=".45"/><stop offset="1" stop-color="#c6ff3d" stop-opacity="0"/></linearGradient></defs>
+        <path class="fill" d="${climbFill}" fill="url(#cg)"/>
+        <path class="line reveal" style="--rd:5.6s;--rs:.8s;stroke-width:.8cqh" d="${climbPath}" fill="none" stroke="#c6ff3d" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg></div>
+    </section>` : '<section class="card c11"></section>' },
+
+  /* 12 */ { dur: 0, dark: 0, html: `
+    <section class="card c12">
+      <div class="kicker r" style="--d:.2">你的 ${D.year} 騎士人格是</div>
+      <div class="persona r" style="--d:.5">
+        <div class="en">${P.en}</div>
+        <div class="nm">${P.name}</div>
+        <ul>${P.lines.map(l => `<li>${l}</li>`).join('')}</ul></div>
+      <div class="grid r" style="--d:1">
+        <div><b>${T.hours}</b><span>小時</span></div>
+        <div><b>${fmt(T.ride_km)}</b><span>公里騎乘</span></div>
+        <div><b>${fmt(T.elev_m)}</b><span>公尺爬升</span></div>
+        <div><b>${T.active_days}</b><span>天有動</span></div></div>
+      <button class="again r" style="--d:1.4" id="again" type="button">再看一次</button>
+      <div class="stamp r" style="--d:1.4">${isFinal ? `${D.year} 全年` : `統計到 ${D.year}/${through}`}<br>資料：手錶 FIT · intervals.icu</div>
+    </section>` },
+  ];
+  return cards;
+}
+
+function start(D) {
+  $('#yrTag').textContent = D.year;
+  document.title = `${D.year} 騎過的一年 · Wrapped`;
+  const defs = build(D);
+  const box = $('#cards');
+  box.innerHTML = defs.map(c => c.html).join('');
+  const cards = [...box.children];
+  const stage = $('#stage');
+  $('#bars').innerHTML = cards.map(() => '<i></i>').join('');
+  const bars = [...$('#bars').children];
+
+  let cur = -1, t0 = 0, elapsed = 0, paused = !AUTO, raf = 0;
+
+  function enter(card) {
+    card.querySelectorAll('[data-h]').forEach(el => { el.style.transition = 'none'; el.style.height = '0'; });
+    card.querySelectorAll('[data-w]').forEach(el => { el.style.transition = 'none'; el.style.width = '0'; });
+    void card.offsetWidth;
+    card.classList.add('on');
+    card.querySelectorAll('[data-h]').forEach((el, i) => {
+      el.style.transition = ''; el.style.transitionDelay = (0.9 + i * 0.06) + 's'; el.style.height = el.dataset.h + '%';
+    });
+    card.querySelectorAll('[data-w]').forEach((el, i) => {
+      el.style.transition = ''; el.style.transitionDelay = (1 + i * 0.12) + 's'; el.style.width = el.dataset.w + '%';
+    });
+    countUp(card);
+  }
+
+  function go(i) {
+    i = Math.max(0, Math.min(cards.length - 1, i));
+    if (cur >= 0) cards[cur].classList.remove('on');
+    cur = i;
+    void cards[cur].offsetWidth;
+    enter(cards[cur]);
+    stage.dataset.dark = defs[cur].dark ? '1' : '0';
+    bars.forEach((b, k) => b.style.setProperty('--p', k < cur ? 1 : 0));
+    elapsed = 0; t0 = performance.now();
+    history.replaceState(null, '', `#${cur + 1}`);
+  }
+
+  function loop(now) {
+    raf = requestAnimationFrame(loop);
+    if (paused) return;
+    const dur = defs[cur].dur;
+    if (!dur) { bars[cur].style.setProperty('--p', 1); return; }
+    const p = Math.min(1, (elapsed + now - t0) / dur);
+    bars[cur].style.setProperty('--p', p);
+    if (p >= 1 && cur < cards.length - 1) go(cur + 1);
+  }
+
+  function pause() { if (paused) return; elapsed += performance.now() - t0; paused = true; stage.classList.add('paused'); }
+  function play() { if (!paused) return; t0 = performance.now(); paused = false; stage.classList.remove('paused'); }
+
+  // 點擊：左 1/3 上一張、右邊下一張；按住超過 250ms 是暫停，不翻頁
+  let downAt = 0, held = false, holdT = 0;
+  const tap = $('#tap');
+  tap.addEventListener('pointerdown', () => {
+    downAt = performance.now(); held = false;
+    holdT = setTimeout(() => { held = true; pause(); }, 250);
+  });
+  tap.addEventListener('pointerup', e => {
+    clearTimeout(holdT);
+    if (held) { if (AUTO) play(); return; }
+    const dir = +(e.target.dataset.dir || 1);
+    go(cur + dir);
+  });
+  tap.addEventListener('pointercancel', () => { clearTimeout(holdT); if (held && AUTO) play(); });
+  addEventListener('keydown', e => {
+    if (e.key === 'ArrowRight') go(cur + 1);
+    else if (e.key === 'ArrowLeft') go(cur - 1);
+    else if (e.key === ' ') { e.preventDefault(); paused ? play() : pause(); }
+  });
+  // 切到別的分頁就停，回來接著播
+  document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); else if (AUTO) play(); });
+  $('#again').addEventListener('click', e => { e.stopPropagation(); go(0); });
+  // 最後一張的按鈕在 tap 層之上
+  $('#again').addEventListener('pointerdown', e => e.stopPropagation());
+
+  const startAt = +(qs.get('card') || location.hash.slice(1) || 1) - 1;
+  go(isNaN(startAt) ? 0 : startAt);
+  if (paused) stage.classList.add('paused');
+  raf = requestAnimationFrame(loop);
+
+  window.__wrapped = { go: i => go(i), pause, play, cards: cards.length, durations: defs.map(d => d.dur), get index() { return cur; } };
+  document.documentElement.dataset.ready = '1';
+}
+
+fetch(`data/wrapped-${YEAR}.json`, { cache: 'no-cache' })
+  .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+  .then(start)
+  .catch(err => { $('#cards').innerHTML = `<div class="err">讀不到 data/wrapped-${YEAR}.json（${err.message}）<br>先跑 python3 scripts/build-wrapped.py</div>`; });
+})();
+</script>
+</body>
+</html>
