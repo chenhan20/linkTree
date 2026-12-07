@@ -204,6 +204,7 @@ html,body{height:100%;background:#0b0b0b;color:var(--ink);font-family:var(--zh);
 @media (prefers-reduced-motion: reduce){
   *,*::before,*::after{animation-duration:.01s!important;animation-delay:0s!important;transition-duration:.01s!important;transition-delay:0s!important}
 }
+.stage.video .pausemark,.stage.video .again{display:none}
 .err{color:#fff;font:700 16px/1.6 var(--zh);padding:40px;text-align:center}
 </style>
 </head>
@@ -221,7 +222,10 @@ html,body{height:100%;background:#0b0b0b;color:var(--ink);font-family:var(--zh);
 'use strict';
 const qs = new URLSearchParams(location.search);
 const YEAR = qs.get('year') || '2026';
-const AUTO = qs.get('auto') !== '0';
+const VIDEO = qs.get('video') === '1';                   // 錄影模式：節奏壓到約 62 秒、不顯示暫停字樣與按鈕
+const AUTO = qs.get('auto') !== '0' && !VIDEO;           // 錄影時由錄製腳本呼叫 play()
+// 錄影節奏（秒）：抖音一分鐘左右；每張都等動畫落定後再留 1–2 秒讀字，冷水坑那張最長
+const VIDEO_DUR = [4, 4.8, 5, 4.8, 4.8, 4.4, 5.6, 4.4, 4.4, 5, 9.5, 5];
 const $ = (s, el = document) => el.querySelector(s);
 const fmt = n => Math.round(n).toLocaleString('en-US');
 const pad = n => String(n).padStart(2, '0');
@@ -338,8 +342,8 @@ function build(D) {
       <div style="display:flex;align-items:flex-end;gap:2cqw;margin-top:1.5cqh">
         <div class="big" style="font-size:13.5cqh" data-to="${T.kcal}" data-dur="1500">0</div><div class="unit" style="margin-bottom:1.2cqh">大卡</div></div>
       <div class="dots">${Array.from({ length: T.chicken }, (_, i) => `<i style="--i:${i};--rot:${(i * 37) % 30 - 15}deg"></i>`).join('')}</div>
-      <div class="h r" style="--d:3.2;font-size:4.4cqh">= <span class="n" style="font-size:6cqh">${T.chicken}</span> 塊大雞排</div>
-      <div class="body r" style="--d:3.6;margin-top:1.2cqh">教練的建議：知道就好，不要真的吃回去。</div>
+      <div class="h r" style="--d:2.7;font-size:4.4cqh">= <span class="n" style="font-size:6cqh">${T.chicken}</span> 塊大雞排</div>
+      <div class="body r" style="--d:3.1;margin-top:1.2cqh">教練的建議：知道就好，不要真的吃回去。</div>
     </section>` },
 
   /* 5 */ { dur: 6400, dark: 1, html: `
@@ -479,13 +483,13 @@ function start(D) {
     stage.dataset.dark = defs[cur].dark ? '1' : '0';
     bars.forEach((b, k) => b.style.setProperty('--p', k < cur ? 1 : 0));
     elapsed = 0; t0 = performance.now();
-    history.replaceState(null, '', `#${cur + 1}`);
+    if (!VIDEO) history.replaceState(null, '', `#${cur + 1}`);
   }
 
   function loop(now) {
     raf = requestAnimationFrame(loop);
-    if (paused) return;
-    const dur = defs[cur].dur;
+    if (paused || cur < 0) return;
+    const dur = VIDEO ? VIDEO_DUR[cur] * 1000 : defs[cur].dur;
     if (!dur) { bars[cur].style.setProperty('--p', 1); return; }
     const p = Math.min(1, (elapsed + now - t0) / dur);
     bars[cur].style.setProperty('--p', p);
@@ -520,12 +524,14 @@ function start(D) {
   // 最後一張的按鈕在 tap 層之上
   $('#again').addEventListener('pointerdown', e => e.stopPropagation());
 
+  if (VIDEO) stage.classList.add('video');
   const startAt = +(qs.get('card') || location.hash.slice(1) || 1) - 1;
-  go(isNaN(startAt) ? 0 : startAt);
+  // 錄影模式先不進任何一張，等錄製腳本把時間調好再 go(0)，不然第一張的動畫已經跑過一半
+  if (!VIDEO) go(isNaN(startAt) ? 0 : startAt);
   if (paused) stage.classList.add('paused');
   raf = requestAnimationFrame(loop);
 
-  window.__wrapped = { go: i => go(i), pause, play, cards: cards.length, durations: defs.map(d => d.dur), get index() { return cur; } };
+  window.__wrapped = { go: i => go(i), pause, play, cards: cards.length, durations: defs.map(d => d.dur), videoMs: VIDEO_DUR.reduce((a, b) => a + b, 0) * 1000, get index() { return cur; } };
   document.documentElement.dataset.ready = '1';
 }
 
